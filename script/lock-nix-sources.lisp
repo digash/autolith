@@ -56,7 +56,7 @@
 ;;;; -- Public Functions --
 
 (defun lock-nix-sources-main ()
-  "Write nix/sources.nix for the checkout that holds this script."
+  "Write the Nix and Guix sources for the checkout that holds this script."
   (let* ((source-root   (uiop:pathname-parent-directory-pathname
                          (uiop:pathname-directory-pathname *load-truename*)))
          (lock-pathname (merge-pathnames "qlfile.lock" source-root))
@@ -74,7 +74,8 @@
                                     *lock-nix-sources-test-roots*))
              (package-graph (lock-nix-sources/graph *lock-nix-sources-package-roots* systems))
              (test-graph    (lock-nix-sources/graph test-roots systems))
-             (sources       (make-hash-table :test 'equal)))
+             (sources       (make-hash-table :test 'equal))
+             (lock-hash     (lock-nix-sources/file-sha256 lock-pathname)))
         (dolist (release (lock-nix-sources/graph-releases test-graph))
           (setf (gethash release sources)
                 (lock-nix-sources/source (gethash release releases) lock)))
@@ -83,11 +84,16 @@
                                 :if-exists         ':supersede
                                 :if-does-not-exist ':create)
           (lock-nix-sources/write :stream         stream
-                                   :lock-hash     (lock-nix-sources/file-sha256 lock-pathname)
+                                   :lock-hash     lock-hash
                                    :package-graph package-graph
                                    :test-graph    test-graph
                                    :systems       systems
                                    :sources       sources))
+        (with-open-file (stream (merge-pathnames "guix/autolith/sources.scm" source-root)
+                                :direction         ':output
+                                :if-exists         ':supersede
+                                :if-does-not-exist ':create)
+          (lock-nix-sources/write-guix stream lock-hash package-graph sources))
         (format t "~&Wrote ~D releases to nix/sources.nix.~%" (hash-table-count sources))))))
 
 
@@ -417,7 +423,11 @@ A git release has :OWNER, :REPOSITORY, :REV and :HASH. A Quicklisp release has
                        (subseq prefix (1+ (length name)))
                        prefix)
           :url     url
-          :hash    (lock-nix-sources/archive-hash url (lock-nix-sources-release-md5 release)))))
+          :archive (lock-nix-sources/archive-path url (lock-nix-sources-release-md5 release))
+          :hash    (lock-nix-sources/json-string
+                    (lock-nix-sources/nix (list "flake" "prefetch" "--json"
+                                                (format nil "tarball+~A" url)))
+                    "hash"))))
 
 (defun lock-nix-sources/github-repository (url)
   "Return the owner and the repository of the GitHub URL as two values."
@@ -429,12 +439,8 @@ A git release has :OWNER, :REPOSITORY, :REV and :HASH. A Quicklisp release has
            (slash (position #\/ path)))
       (values (subseq path 0 slash) (subseq path (1+ slash))))))
 
-(defun lock-nix-sources/archive-hash (url md5)
-  "Return the SRI hash of the unpacked archive at URL after a check against MD5.
-
-The MD5 comes from the qlot dist, so the hashed archive is the one that qlot
-installed. The archive is checked as a file and hashed as the unpacked tree
-that fetchzip builds."
+(defun lock-nix-sources/archive-path (url md5)
+  "Return the downloaded archive at URL after checking the MD5 from the qlot dist."
   (let* ((output     (lock-nix-sources/nix (list "store" "prefetch-file" "--json"
                                                   "--hash-type" "sha256" url)))
          (store-path (lock-nix-sources/json-string output "storePath"))
@@ -442,9 +448,7 @@ that fetchzip builds."
                              (coerce (sb-md5:md5sum-file store-path) 'list))))
     (unless (string= actual md5)
       (error "The archive ~A has the MD5 ~A, but the qlot dist records ~A." url actual md5))
-    (lock-nix-sources/json-string
-     (lock-nix-sources/nix (list "flake" "prefetch" "--json" (format nil "tarball+~A" url)))
-     "hash")))
+    store-path))
 
 (defun lock-nix-sources/file-sha256 (pathname)
   "Return the hexadecimal SHA-256 of the file at PATHNAME."
@@ -539,5 +543,29 @@ SOURCES maps each release to its Nix source fields."
 (defun lock-nix-sources/write-list (stream name strings &key (indent 2))
   "Write the Nix list attribute NAME of STRINGS to STREAM at INDENT spaces."
   (format stream "~vA~A = [~{ ~S~} ];~%" indent "" name strings))
+
+(defun lock-nix-sources/write-guix (stream lock-hash graph sources)
+  "Write the source of each release in GRAPH to STREAM with the qlot LOCK-HASH.
+
+Guix hashes Git checkouts as trees and Quicklisp archives as files."
+  (format stream "(define-module (autolith sources)~%  #:export (qlfile-hash lisp-sources))~%~%")
+  (format stream "(define qlfile-hash ~S)~%~%(define lisp-sources~%  '(" lock-hash)
+  (loop for release in (lock-nix-sources/graph-releases graph)
+        for source = (gethash release sources)
+        for rev = (getf source :rev)
+        for prefix = "" then (format nil "~%    ")
+        do (format stream "~A(~S ~A~%     ~S~%     ~S)" prefix release
+                   (if rev (prin1-to-string rev) "#f")
+                   (if rev
+                       (format nil "https://github.com/~A/~A.git"
+                               (getf source :owner) (getf source :repository))
+                       (let ((url (getf source :url)))
+                         (if (uiop:string-prefix-p "http://" url)
+                             (concatenate 'string "https://" (subseq url 7))
+                             url)))
+                   (if rev
+                       (subseq (getf source :hash) (length "sha256-"))
+                       (lock-nix-sources/file-sha256 (getf source :archive)))))
+  (format stream "))~%"))
 
 (lock-nix-sources-main)

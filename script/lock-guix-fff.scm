@@ -1,0 +1,30 @@
+(use-modules (guix base32)
+             (guix hash)
+             (guix build utils)
+             (guix utils)
+             (guix import crate)
+             (ice-9 match)
+             (ice-9 rdelim))
+
+(define (write-crate expression)
+  "Write the crate source from the Guix import EXPRESSION."
+  (match (car (last-pair expression))
+    (('crate-source name version hash)
+     (format #t "    (crate-source ~s ~s~%                  ~s)~%" name version hash))))
+
+(call-with-temporary-directory
+ (lambda (directory)
+   (let* ((commit (call-with-input-file "native/fff/commit" read-line))
+          (archive (cadr (command-line)))
+          (lock (string-append directory "/fff-" commit "/Cargo.lock")))
+     (invoke "tar" "xf" archive "-C" directory (string-append "fff-" commit "/Cargo.lock"))
+     (let ((crates (cargo-lock->expressions lock "fff-c")))
+       (format #t "(define-module (autolith crates)~%")
+       (format #t "  #:use-module (guix build-system cargo)~%")
+       (format #t "  #:export (fff-commit fff-hash fff-crates))~%~%")
+       (format #t "(define fff-commit ~s)~%" commit)
+       (format #t "(define fff-hash ~s)~%~%"
+               (bytevector->nix-base32-string (file-hash* archive)))
+       (format #t "(define fff-crates~%  (list~%")
+       (for-each write-crate crates)
+       (format #t "    ))~%")))))
