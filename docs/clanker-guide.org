@@ -17,6 +17,54 @@ use =nix profile install github:lambda-symbolics/autolith=.
 Nix supports x86-64 and ARM64 Linux and Apple silicon macOS. The package
 contains the active image and the pristine recovery image.
 
+** GNU Guix
+
+On x86-64 Linux, Guix builds the headless CLI and daemon from source.
+The package includes the active and recovery images, FFF, ColorLisp and
+the sandbox helpers. It omits AUI and the optional native defingerprinter.
+You do not need Nix or a local Quicklisp installation to build or run it.
+
+Run these commands from the root of a Git checkout:
+
+#+BEGIN_SRC sh
+guix build -f guix.scm
+guix shell -f guix.scm -- autolith --version
+guix shell -f guix.scm -- autolith
+guix shell -D -f guix.scm
+#+END_SRC
+
+The last command opens a shell with the build inputs. It does not load
+the checkout into SBCL. The package includes edits to files in the current
+commit. Commit new source files before you build them.
+
+The repository also acts as a Guix channel. To test the channel directly,
+run =guix build -L guix autolith=. To use it with =guix pull=, add the
+following entry to your list of channels. Replace the URL, branch and
+commit with the revision you reviewed. Pin the Guix revision as well.
+
+#+BEGIN_SRC scheme
+(channel
+ (name 'autolith)
+ (url "https://github.com/lambda-symbolics/autolith.git")
+ (branch "master")
+ (commit "<full commit ID with Guix support>"))
+#+END_SRC
+
+After you pull the channel, run =guix shell autolith -- autolith= or
+install the package with =guix install autolith=. To update it, change
+the pin, pull the channel and run =guix upgrade autolith=.
+
+The module =(autolith packages)= reads =VERSION=, =sbcl.version= and
+=sbcl-source.sha256= from the same checkout. The Nix lock command below
+also writes =(autolith sources)= from the runtime graph of =qlfile.lock=.
+If you change =native/fff/commit=, download the source archive at that
+revision from =https://codeload.github.com/dmtrKovalenko/fff/tar.gz/REVISION=.
+Verify the archive and refresh =(autolith crates)= from its =Cargo.lock=:
+
+#+BEGIN_SRC sh
+guix repl -- script/lock-guix-fff.scm /path/to/fff.tar.gz > guix/autolith/crates.scm
+#+END_SRC
+
 ** Homebrew
 
 Autolith is packaged in its own tap, which uses the supported macOS releases.

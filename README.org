@@ -83,6 +83,12 @@ Best systems:
 nix run github:lambda-symbolics/autolith
 #+END_SRC
 
+On x86-64 Linux, [[file:docs/clanker-guide.org::*GNU Guix][GNU Guix]] can build the CLI and daemon from a Git checkout:
+
+#+BEGIN_SRC sh
+guix shell -f guix.scm -- autolith --version
+#+END_SRC
+
 To build from a source checkout, follow the
 [[file:docs/clanker-guide.org::*Source checkout][Source checkout]] instructions.
 

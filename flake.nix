@@ -50,13 +50,17 @@
             root = ./.;
             fileset = pkgs.lib.fileset.difference ./. (pkgs.lib.fileset.unions [
               ./.github
+              ./.guix-channel
               ./Formula
               ./flake.lock
               ./flake.nix
+              ./guix
+              ./guix.scm
               ./justfile
               ./nix
               ./release/aui-commit
               ./release/lightfast-commit
+              ./script/lock-guix-fff.scm
             ]);
           };
           packageArguments = {
