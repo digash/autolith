@@ -188,18 +188,20 @@
                      (color (string-append lib "/libcolorlisp-tree-sitter.so"))
                      (active (string-append lib "/active/autolith-active.core"))
                      (recovery (string-append lib "/recovery/autolith-recovery.core"))
+                     (runtime (string-append aux "/sbcl"))
+                     (private
+                      `(("CL_SOURCE_REGISTRY" . ,(string-append deps "//:" root "//"))
+                        ("ASDF_OUTPUT_TRANSLATIONS"
+                         . ,(string-append root ":" root ":" deps ":" deps))
+                        ("LD_LIBRARY_PATH"
+                         . ,(string-append #$openssl "/lib:" #$zlib "/lib"))))
                      (settings
-                      `(("AUTOLITH_SBCL" . ,sbcl)
+                      `(("AUTOLITH_SBCL" . ,runtime)
                         ("AUTOLITH_SBCL_SOURCE_ROOT"
                          . ,(string-append aux "/sbcl-source"))
                         ("AUTOLITH_NIX_SOURCE_ROOT" . ,(string-append root "/"))
                         ("AUTOLITH_DEPENDENCY_SOURCE" . "asdf")
                         ("AUTOLITH_INSTALLATION_KIND" . "nix")
-                        ("CL_SOURCE_REGISTRY" . ,(string-append deps "//:" root "//"))
-                        ("ASDF_OUTPUT_TRANSLATIONS" . ,(string-append root ":" root
-                                                                      ":" deps ":" deps))
-                        ("LD_LIBRARY_PATH"
-                         . ,(string-append #$openssl "/lib:" #$zlib "/lib"))
                         ("COLORLISP_NATIVE_LIBRARY" . ,color)
                         ("AUTOLITH_FFF_LIBRARY"
                          . ,(string-append #$fff-c "/lib/libfff_c.so"))
@@ -222,10 +224,22 @@
                   (for-each (lambda (file) (install-file file aux))
                             (find-files "build" "^cl-exec-sandbox-"))
                   (delete-file-recursively "build"))
+                (call-with-output-file runtime
+                  (lambda (port)
+                    (format port "#!~a/bin/bash~%set -eu~%" #$bash-minimal)
+                    (format port "source ~a/script/launcher-cli.sh~%" root)
+                    (display "autolith_launcher_capture_asdf_environment\n" port)
+                    (display "autolith_launcher_capture_environment LD_LIBRARY_PATH\n"
+                             port)
+                    (for-each (lambda (pair)
+                                (format port "export ~a='~a'~%" (car pair) (cdr pair)))
+                              private)
+                    (format port "exec ~a \"$@\"~%" sbcl)))
+                (chmod runtime #o555)
                 (for-each (lambda (pair) (setenv (car pair) (cdr pair))) settings)
                 (with-directory-excursion root
-                  (invoke sbcl "--script" "script/build-recovery.lisp" recovery)
-                  (invoke sbcl "--script" "script/build-active.lisp" active
+                  (invoke runtime "--script" "script/build-recovery.lisp" recovery)
+                  (invoke runtime "--script" "script/build-active.lisp" active
                           "--runtime-policy" "os-version-independent"))
                 (for-each
                  (lambda (name)
@@ -234,11 +248,6 @@
                      (call-with-output-file file
                        (lambda (port)
                          (format port "#!~a/bin/bash~%set -eu~%" #$bash-minimal)
-                         (format port "source ~a/script/launcher-cli.sh~%" root)
-                         (display "autolith_launcher_capture_asdf_environment\n" port)
-                         (display
-                          "autolith_launcher_capture_environment LD_LIBRARY_PATH\n"
-                          port)
                          (format port "export PATH=~a:$PATH~%"
                                  (string-join
                                   (map (lambda (p) (string-append p "/bin"))
@@ -278,8 +287,13 @@
                                      (string-append #$output "/lib/" kind "/manifest.sexp"))
                               (error "Missing image manifest" kind)))
                           '("active" "recovery"))
-                (invoke (string-append #$output "/bin/autolith") "--version")
-                (invoke (string-append #$output "/bin/autolith") "--help")))))))
+                (let ((cli (string-append #$output "/bin/autolith")))
+                  (invoke cli "--version")
+                  (invoke cli "--help")
+                  (dynamic-wind
+                    (lambda () (invoke cli "--permissions" "sandbox" "start"))
+                    (lambda () (invoke cli "status"))
+                    (lambda () (invoke cli "stop"))))))))))
     (home-page "https://autolith.org/")
     (synopsis "Common Lisp programming agent with missions and symbolic memory")
     (description
