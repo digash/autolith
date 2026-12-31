@@ -217,6 +217,7 @@
                           "gcc" "ar" "-shared")
                   (delete-file-recursively "vendor/grammars"))
                 (with-directory-excursion (string-append deps "/cl-exec-sandbox")
+                  (setenv "CC" "gcc")
                   (invoke "bash" "scripts/build-helper")
                   (for-each (lambda (file) (install-file file aux))
                             (find-files "build" "^cl-exec-sandbox-"))
